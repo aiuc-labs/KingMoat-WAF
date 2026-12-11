@@ -104,6 +104,18 @@ Docker：单一数据卷挂载到容器 `/data`（本地磁盘目录，勿挂网
 
 ## 2. 路径 A：Docker / Docker Compose（Path A: Docker）
 
+不想从源码构建时，可以直接用 CI 发布到 GHCR 的镜像（`linux/amd64` + `linux/arm64`）：
+
+```bash
+docker pull ghcr.io/aiuc-labs/kingmoat-waf:latest        # 跟随 main 分支的滚动构建
+docker pull ghcr.io/aiuc-labs/kingmoat-waf:<版本标签>     # 发布 tag（如 v1.0.0-stable）后即有同名镜像
+docker pull ghcr.io/aiuc-labs/kingmoat-waf:sha-<提交>     # 按提交锁定
+```
+
+用 `docker compose` 时把 `deploy/docker-compose.yml` 里的 `build:` 段删掉，`image:` 换成上面的地址即可；数据目录、端口映射和 `config.json` 要求都不变。
+
+从源码构建：
+
 ```bash
 # 0. prepare a local-disk data dir and seed config (do NOT use NFS/SMB for /data)
 mkdir -p ./kingmoat-data
@@ -141,6 +153,7 @@ docker run -d --name kingmoatwaf \
 
 镜像与编排细节：
 
+- 预构建镜像：CI 在 main 推送与发布 tag 时构建并推送 `ghcr.io/aiuc-labs/kingmoat-waf`（amd64 + arm64 多架构，带 SBOM 证明）；tag 为 `latest`（main）、`<版本标签>`、`sha-<短提交>`，release tag 构建会把版本号编进二进制，`-version` 与发布包一致。
 - 基础镜像 `gcr.io/distroless/static-debian12:nonroot`：无 shell、非 root（uid 65532）运行；容器内排障用 `docker logs` 与控制台 API，不要指望 `docker exec sh`。
 - 镜像默认参数：`-config /data/config.json -console-addr :8081 -console-db /data/kingmoat.db`，可在 `docker run` 末尾覆盖。
 - 管理员口令预设（可选）：先 `kmwafctl hash-password -password 'YourStrongPassw0rd!'` 生成哈希，写入 compose 的 `KMWAF_ADMIN_HASH` 环境变量（见 docker-compose.yml 注释）。
