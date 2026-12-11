@@ -89,6 +89,74 @@ jobs:
         if: always()
         run: docker rm -f kmwaf-smoke || true
 
+  image:
+    name: image publish (ghcr)
+    needs: [test, docker]
+    # Publishing needs a registry credential, so only on pushes that carry one:
+    # main/master get a rolling tag plus a sha tag, release tags get their own.
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Derive image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/aiuc-labs/kingmoat-waf
+          tags: |
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=branch
+            type=sha,format=short,prefix=sha-
+            # latest tracks the default branch; semver prereleases (v1.0.0-stable)
+            # must not take it over.
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=KingMoat WAF
+            org.opencontainers.image.description=All-in-one WAF: Coraza + OWASP CRS data plane with an embedded Vue 3 console
+            org.opencontainers.image.url=https://github.com/aiuc-labs/KingMoat-WAF
+            org.opencontainers.image.licenses=MulanPSL-2.0
+      - name: Build and push (linux/amd64, linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # Tag builds embed the release tag so `-version` reports the same string
+          # as the packaged binaries; branch builds keep the dev placeholder.
+          build-args: |
+            VERSION=${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          sbom: true
+      - name: Summarize published tags
+        run: |
+          {
+            echo "### Image published"
+            echo
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+            echo
+            echo "digest: \`${{ steps.meta.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   release:
     name: release packages
     needs: [test, docker]
